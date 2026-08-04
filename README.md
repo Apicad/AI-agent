@@ -1,40 +1,87 @@
 # AI-Agent
 
-> A personal fork of **[Pixel Agents](https://github.com/pablodelucca/pixel-agents)**
-> by Pablo De Lucca — the game-like interface where Claude Code agents become
-> characters in a pixel-art office — customized with a **standalone web-app run mode**
-> and a workflow for pairing agents with an **Obsidian knowledge vault**.
+A multi-agent workspace for Claude Code: a Node backend spawns and messages a fleet of
+real Claude Code CLI sessions, and a pixel-art office UI shows each one as an animated
+character so you can watch the whole fleet work in real time.
 
-![Pixel Agents screenshot](webview-ui/public/Screenshot.jpg)
+This is a personal fork of [Pixel Agents](https://github.com/pablodelucca/pixel-agents)
+by Pablo De Lucca (MIT). The office canvas, characters, layout editor, and asset system
+are his work. This fork strips the VS Code extension packaging and adds a standalone
+web app plus an orchestration layer for running many agents at once (details below).
 
-Pixel Agents turns multi-agent AI systems into something you can see and manage. Each
-Claude Code terminal becomes a character that walks to a desk and animates based on
-what it's doing — typing when writing code, reading when searching files, waiting when
-it needs your attention. It's **purely observational**: it watches Claude Code's JSONL
-transcripts and never modifies Claude Code itself.
+![Pixel Agents office view](webview-ui/public/Screenshot.jpg)
 
-## What's different in this fork
+## What it does
 
-The upstream project ships as a VS Code extension. This fork adds:
-
-- **Standalone web-app run mode** — one command boots the UI, a Node backend
-  (WebSocket + HTTP API), and a Claude Code hook receiver, so the canvas runs in a
-  browser without VS Code.
-- **Obsidian-vault workflow** — a documented pattern for letting spawned agents use
-  an Obsidian markdown vault as a shared, persistent knowledge layer. See
+- **Spawns real Claude Code sessions as agents.** Terminal agents run `claude` inside a
+  tmux session attached to a macOS Terminal tab; headless agents run through
+  `claude --print`, using `--session-id` on the first message and `--resume` afterward
+  so one conversation continues across spawns. No Anthropic API key is used anywhere:
+  everything goes through the locally installed Claude Code CLI.
+- **Splits multi-step work across specialized agents.** `spawn-fleet.mjs` boots a
+  terminal "CEO" agent plus headless workers from a roster file, injecting each
+  worker's identity file as its system prompt and wiring parent links so the org tree
+  draws on the canvas. The CEO dispatches work by writing markdown brief files into
+  per-agent inboxes and messaging workers over the control bus.
+- **Visualizes live agent activity.** Each session becomes a character that walks to a
+  desk and animates by what it is doing: typing while writing code, reading while
+  searching files, a speech bubble when it needs your input. A separate network canvas
+  shows the same fleet as an org chart with live edges, roles, and per-agent
+  reasoning-effort controls.
+- **Derives status from two independent signals.** Claude Code hook events (PreToolUse,
+  PostToolUse, Stop, SessionEnd, permission prompts) are POSTed to a local receiver,
+  while each session's JSONL transcript under `~/.claude/projects/` is polled for tool
+  activity and token counts. Per-agent turn durations and token totals persist across
+  backend restarts.
+- **Optionally watches an Obsidian-style vault.** With `PIXEL_AGENTS_VAULT_ROOT` set,
+  the backend parses `fleet/board.md`, `projects/*/PHASE.md`, inbox briefs, and handoff
+  files into a live Fleet panel, flags drift between the board and phase files, and
+  adopts external Claude sessions running inside the vault as read-only observed
+  characters. The vault pattern is documented in
   [`docs/obsidian-vault.md`](docs/obsidian-vault.md).
-- **Vault fleet watcher + session mirroring** — with `PIXEL_AGENTS_VAULT_ROOT` set,
-  the backend watches `fleet/board.md`, `projects/*/PHASE.md`, and `fleet/*/inbox/`,
-  streams live fleet state (with board↔PHASE drift detection) into a Fleet panel,
-  spawns agents from pending briefs, and **adopts external Claude sessions running in
-  the vault as observed characters** — wire any project's Claude Code hooks through
-  [`app/scripts/claude-hook.mjs`](app/scripts/claude-hook.mjs) and its sessions appear
-  in the office live.
 
-Everything else — the office canvas, characters, layout editor, asset system — is the
-upstream project's work (see credit below).
+## Architecture
 
-## Quick start
+```
+webview-ui/   React 19 + Vite + Canvas 2D   office renderer (game loop, BFS pathfinding,
+                                            character state machine), network canvas,
+                                            fleet panel, layout editor
+app/          Node + TypeScript backend     :4000 HTTP + WebSocket control bus
+                                            (localhost-only, Origin/token gated)
+                                            :4001 Claude Code hook receiver
+app/scripts/  fleet CLIs                    spawn-fleet.mjs (boot the fleet),
+                                            fleet-tools.mjs (status/send/mode/close),
+                                            claude-hook.mjs (hook forwarder)
+shared/       shared TypeScript             asset manifest types and loaders
+docs/         integration notes             obsidian-vault.md, external-assets.md
+```
+
+A typical loop: the UI (or a CLI) sends a spawn request over the WebSocket bus, the
+backend launches a Claude Code session, hook events and transcript polling stream
+status changes back over the same socket, and the canvas animates them. Handoff files
+that agents write to coordinate with each other appear as edges between characters.
+
+## Tech stack
+
+- TypeScript end to end
+- Frontend: React 19, Vite, Tailwind CSS 4, raw HTML Canvas 2D (no game engine)
+- Backend: Node 22, `ws` for WebSocket, `pngjs` for sprite tooling; no database, state
+  persists as JSON under `~/.pixel-agents/`
+- Agent runtime: Claude Code CLI, tmux, AppleScript for macOS Terminal control
+- Tooling: ESLint, Prettier, Husky pre-commit hooks, knip, a gitleaks config for
+  secret scanning
+
+## Setup and run
+
+Requirements:
+
+- macOS for terminal agents (spawned via tmux + AppleScript). Headless agents and the
+  canvas itself are cross-platform.
+- Node 22 (`.nvmrc`)
+- [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) installed and logged in
+- tmux (`brew install tmux`)
+- On the first terminal-agent spawn, macOS asks for Automation/Accessibility
+  permission for Terminal; grant it.
 
 ```sh
 # install dependencies (root + the two workspaces)
@@ -46,52 +93,66 @@ npm install --prefix webview-ui
 npm run dev
 ```
 
-`npm run dev` runs **both** the Vite UI and the Node backend (do not run
-`cd webview-ui && npm run dev` — that starts only the frontend, so no agents spawn).
+`npm run dev` at the repo root runs both the Vite UI and the Node backend. Running
+`npm run dev` inside `webview-ui/` alone starts only the frontend, so no agents can
+spawn.
 
-| URL                   | Role                                                                 |
-| --------------------- | -------------------------------------------------------------------- |
-| http://localhost:5173 | UI — the pixel-art canvas                                            |
-| :4000                 | Backend — WebSocket control bus (localhost-only, token/Origin gated) |
-| :4001                 | Claude Code hook receiver                                            |
+| URL                   | Role                                                    |
+| --------------------- | ------------------------------------------------------- |
+| http://localhost:5173 | UI: the pixel-art canvas                                |
+| :4000                 | Backend: WebSocket control bus (localhost-only, gated)  |
+| :4001                 | Claude Code hook receiver                               |
 
-Open http://localhost:5173 and click **+ Agent** to spawn a Claude Code terminal and
-its character.
+Open http://localhost:5173 and click **+ Agent** to spawn a Claude Code session and
+its character. For a production-style build, `npm run app:build` then
+`npm run app:start` serves the built UI from the backend on :4000.
 
-## How it works
+Optional environment variables are documented in [`.env.example`](.env.example):
+`PIXEL_AGENTS_WORKSPACE_DIRS` (extra directories spawned agents may access via
+`--add-dir`), `PIXEL_AGENTS_VAULT_ROOT` (vault to observe), and `PIXEL_AGENTS_DEBUG`.
 
-A lightweight canvas game loop renders the office; a character state machine
-(idle → walk → type/read) reflects each agent's live activity, derived by polling the
-agent's JSONL transcript under `~/.claude/projects/`. No changes to Claude Code are
-required. Full overview in [`CLAUDE.md`](CLAUDE.md).
+To boot a whole fleet from a vault roster and then talk to it from the command line:
 
-## Using it with an Obsidian vault
+```sh
+node app/scripts/spawn-fleet.mjs --vault /path/to/vault
+node app/scripts/fleet-tools.mjs status
+node app/scripts/fleet-tools.mjs send --name <agent> --message "..." --wait
+```
 
-The visual app can be driven by an external control layer that spawns a lead agent
-plus workers and pairs them with an Obsidian vault as a knowledge layer — agents read
-a cached index on wake and write durable findings back into the vault. The
-reproducible pattern (kept generic, no private content) is in
-[`docs/obsidian-vault.md`](docs/obsidian-vault.md).
+## Design notes
 
-## Requirements
+- **Two status signals instead of one.** Hook events are precise but disappear if the
+  backend restarts mid-turn; transcript polling misses nothing on disk but reads
+  events with a delay. Combining them keeps the canvas close to the truth, and the
+  remaining "is it waiting for me?" detection is honestly heuristic (idle timers), so
+  it can misfire.
+- **tmux instead of AppleScript keystrokes.** `tmux send-keys` writes straight to the
+  pane's PTY, so sending input needs no window focus and no Accessibility grant, and
+  multi-line text arrives intact. The AppleScript path remains only as a fallback.
+  Getting Return presses past Claude Code's paste-burst detection (a Return that
+  arrives too fast becomes a newline, not a submit) took real debugging.
+- **The control bus is deliberately locked down.** Because it can spawn agents with
+  `--dangerously-skip-permissions`, the backend binds to 127.0.0.1 only and rejects
+  WebSocket clients unless they present a localhost browser Origin or a bearer token
+  written to `~/.pixel-agents/server.json` with 0600 permissions.
+- **Orchestration state lives in files, not a database.** Briefs, the fleet board, and
+  phase gates are plain markdown in the vault, so humans and agents share one source
+  of truth, everything is diffable in git, and the watcher can detect drift between
+  the board and per-project phase files.
+- **Observation stays read-only.** External sessions adopted through hook events are
+  never messaged, never persisted, and are swept out after 30 minutes of silence, so
+  watching a session can never interfere with it.
 
-- **macOS** — terminal agents are spawned via AppleScript + `tmux`, so the CEO/terminal-mode
-  flow is macOS-only. Headless agents work cross-platform; the canvas runs anywhere.
-- Node **22** (`.nvmrc`)
-- [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) installed and logged in
-- **tmux** (`brew install tmux`) — terminal agents run `claude` inside a tmux session so the
-  backend can drive input reliably (no window-focus stealing, no Accessibility grant needed)
-- On first terminal-agent spawn, macOS prompts for **Automation/Accessibility** for Terminal — grant it.
+## Credits and license
 
-## Credits & license
-
-This repository is a **fork** of **Pixel Agents**, © 2026 **Pablo De Lucca**,
-released under the **MIT License**. The original copyright and permission notice are
-retained verbatim in [`LICENSE`](LICENSE).
+This repository is a fork of **Pixel Agents**, (c) 2026 **Pablo De Lucca**, released
+under the MIT License. The original copyright and permission notice are retained
+verbatim in [`LICENSE`](LICENSE). The office UI, characters, layout editor, and asset
+system are the upstream project's work; the screenshot above shows that UI.
 
 - Upstream project: https://github.com/pablodelucca/pixel-agents
 - Characters: [JIK-A-4, Metro City](https://jik-a-4.itch.io/metrocity-free-topdown-character-pack)
 
-Modifications in this fork are by the repository owner and are likewise released under
-the MIT License. If you find the original project useful, consider
+Modifications in this fork are by the repository owner and are likewise released
+under the MIT License. If you find the original project useful, consider
 [sponsoring Pablo De Lucca](https://github.com/sponsors/pablodelucca).
