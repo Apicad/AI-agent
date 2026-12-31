@@ -7,6 +7,7 @@
  *   send  --name <agent>|--id <N> --message "…" [--wait] [--timeout <sec>]
  *   mode  --name <agent>|--id <N> [--mode default|planner] [--effort none|low|medium|high|max]
  *   close --name <agent>|--id <N>
+ *   runs  [--failed]                         tasks, failures, time and tokens per agent (works offline)
  *   spawn --name <agent> [--vault <path>]    respawn one roster agent (headless, identity + parent)
  *
  * send --wait prints the agent's final reply by diffing ~/.claude/projects
@@ -29,17 +30,29 @@ import {
   snapshotJsonls,
   waitFor,
 } from './fleet-lib.mjs';
+import { logRun, readRuns, summarizeRuns } from './run-log.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 
 function usage(code = 1) {
   console.log(
-    'usage: fleet-tools <status | send --name X --message "…" [--wait] [--timeout sec] | close --name X | spawn --name X>',
+    'usage: fleet-tools <status | send --name X --message "…" [--wait] [--timeout sec] | close --name X | spawn --name X | runs [--failed]>',
   );
   process.exit(code);
 }
 if (!cmd) usage();
+
+if (cmd === 'runs') {
+  const runs = readRuns();
+  if (args.failed) {
+    for (const r of runs.filter((x) => x.outcome !== 'done')) {
+      console.log(`${r.at}  ${r.agent}  ${r.outcome}  ${r.task}`);
+    }
+  } else if (runs.length) console.table(summarizeRuns(runs));
+  else console.log('no tasks logged yet (only `send --wait` is logged)');
+  process.exit(0);
+}
 
 const ws = await connect();
 
@@ -87,6 +100,15 @@ switch (cmd) {
     const timeoutMs = (Number(args.timeout) || 300) * 1000;
     const snap = args.wait ? snapshotJsonls() : null;
     const t0 = Date.now();
+    const log = (outcome, extra = {}) =>
+      args.wait &&
+      logRun({
+        agent: target.name,
+        task: String(args.message).slice(0, 200),
+        outcome,
+        durationMs: Date.now() - t0,
+        ...extra,
+      });
 
     sendMsg(ws, { type: 'sendAgentMessage', id: target.id, message: String(args.message) });
 
@@ -110,8 +132,12 @@ switch (cmd) {
       30000,
       'active status',
     );
-    const first = await Promise.race([notReady, active.then(() => 'active')]);
+    const first = await Promise.race([notReady, active.then(() => 'active')]).catch((err) => {
+      log('timeout');
+      throw err;
+    });
     if (first === 'notReady') {
+      log('not-ready');
       console.error(`Agent ${target.name} is not ready (ghost terminal?).`);
       process.exit(1);
     }
@@ -121,7 +147,15 @@ switch (cmd) {
       (m) => m.type === 'agentStatus' && m.id === target.id && m.status === 'waiting',
       timeoutMs,
       'turn completion',
-    );
+    ).catch((err) => {
+      log('timeout');
+      throw err;
+    });
+    log('done', {
+      durationMs: done.durationMs ?? Date.now() - t0,
+      inputTokens: done.inputTokens,
+      outputTokens: done.outputTokens,
+    });
     const dur = done.durationMs ? `${(done.durationMs / 1000).toFixed(1)}s` : '?';
     console.log(`✓ done ${dur} · ↑${done.inputTokens ?? '?'} ↓${done.outputTokens ?? '?'}`);
     await sleep(3000);

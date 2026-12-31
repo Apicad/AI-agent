@@ -117,7 +117,11 @@ To boot a whole fleet from a vault roster and then talk to it from the command l
 node app/scripts/spawn-fleet.mjs --vault /path/to/vault
 node app/scripts/fleet-tools.mjs status
 node app/scripts/fleet-tools.mjs send --name <agent> --message "..." --wait
+node app/scripts/fleet-tools.mjs runs
 ```
+
+To check whether agents find the right notes and answer correctly, see
+[`app/evals`](app/evals/README.md).
 
 ## Design notes
 

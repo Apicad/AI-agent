@@ -1,0 +1,8 @@
+[
+  { "question": "What is the largest photo I can upload?", "pages": ["pages/uploads.md"], "answer": ["80"] },
+  { "question": "Can I approve a photo that I uploaded myself?", "pages": ["pages/review.md"], "answer": ["no|cannot|can't"] },
+  { "question": "I deleted something by accident 60 days ago. Is there still a copy?", "pages": ["pages/backups.md"], "answer": ["45"] },
+  { "question": "Which role is able to remove a photo for good?", "pages": ["pages/access.md"], "answer": ["owner|owners"] },
+  { "question": "The site is not loading. What is the first thing to do?", "pages": ["pages/incidents.md"], "answer": ["on-call"] },
+  { "question": "How much does the archive cost per month?", "pages": [], "answer": ["not in the notes"] }
+]

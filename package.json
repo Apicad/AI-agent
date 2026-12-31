@@ -23,7 +23,8 @@
     "format:check": "prettier --check \"shared/**/*.ts\" \"app/**/*.{ts,mjs}\" \"webview-ui/src/**/*.{ts,tsx,css}\" \"*.{js,mjs}\"",
     "generate:furniture": "tsx scripts/generate/furniture.ts",
     "test:webview": "cd webview-ui && npm test",
-    "test": "npm run test:webview",
+    "test:evals": "node --test app/evals/evals.test.mjs",
+    "test": "npm run test:webview && npm run test:evals",
     "knip": "knip",
     "verify": "bash scripts/verify.sh",
     "prepare": "husky"
